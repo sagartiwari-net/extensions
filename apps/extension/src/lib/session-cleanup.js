@@ -288,15 +288,51 @@ function purgeNamedOnHosts(names, hosts) {
   }
 }
 
+/** Origins always wiped on disable — works with ZERO open tabs (Jasper IDB + jar). */
+const ALWAYS_WIPE_ORIGINS = [
+  'https://grammarly.com',
+  'http://grammarly.com',
+  'https://www.grammarly.com',
+  'https://app.grammarly.com',
+  'https://auth.grammarly.com',
+  'https://coda.grammarly.com',
+  'https://canva.com',
+  'http://canva.com',
+  'https://www.canva.com',
+  'https://api.canva.com',
+  'https://content.canva.com',
+  'https://export.canva.com',
+  'https://media.canva.com',
+  'https://document.canva.com',
+  'https://app.jasper.ai',
+  'https://jasper.ai',
+  'https://www.jasper.ai',
+  'https://chatgpt.com',
+  'https://www.chatgpt.com',
+  'https://chat.openai.com',
+  'https://openai.com',
+  'https://www.openai.com',
+  'https://semrush.com',
+  'https://www.semrush.com',
+];
+
+const ALWAYS_WIPE_APEXES = [
+  'grammarly.com',
+  'canva.com',
+  'jasper.ai',
+  'chatgpt.com',
+  'openai.com',
+  'semrush.com',
+];
+
 /** Immediate named removes — no getAll race (Grammarly / Canva jar leave-behind). */
 function fireNamedCookiePurge(apexes = []) {
-  const list = (apexes || []).map((a) => String(a || '').toLowerCase()).filter(Boolean);
-  // Empty list = no-op (never “purge all known tools” — that wiped personal Grammarly/Canva).
-  if (!list.length) return;
-  if (list.some((a) => a.includes('grammarly'))) {
+  const list = (apexes || []).map((a) => String(a || '').toLowerCase());
+  const all = !list.length;
+  if (all || list.some((a) => a.includes('grammarly'))) {
     purgeNamedOnHosts(GRAMMARLY_COOKIE_NAMES, GRAMMARLY_HOSTS);
   }
-  if (list.some((a) => a.includes('canva'))) {
+  if (all || list.some((a) => a.includes('canva'))) {
     purgeNamedOnHosts(CANVA_COOKIE_NAMES, CANVA_HOSTS);
   }
 }
@@ -380,8 +416,7 @@ function blankLaunchTabsFireForget(apexes = [], hosts = []) {
 
 /**
  * Fire-and-forget wipe for onSuspend / disable (tab open OR closed).
- * Blank/wipe ONLY launched apexes (wipeMemory + durable storage) — never every known tool site.
- * Named Grammarly/Canva purge is cookie-only backup for those apexes when they were launched.
+ * MUST NOT depend on open tabs or warm wipeMemory — MV3 kills SW before async storage.
  */
 export function fireDisableWipeSync() {
   try {
@@ -390,11 +425,15 @@ export function fireDisableWipeSync() {
     /* */
   }
 
-  const apexes = filterApexes([...(wipeMemory.apexes || [])]);
+  const apexes = filterApexes([
+    ...ALWAYS_WIPE_APEXES,
+    ...(wipeMemory.apexes || []),
+  ]);
   const hosts = filterHosts(wipeMemory.hosts || []);
-  const origins = wipeMemory.origins?.length
-    ? wipeMemory.origins
-    : hostsToOrigins(hosts);
+  const origins = [
+    ...ALWAYS_WIPE_ORIGINS,
+    ...(wipeMemory.origins?.length ? wipeMemory.origins : hostsToOrigins(hosts)),
+  ];
   const snaps = wipeMemory.cookies || [];
 
   try {
@@ -403,8 +442,8 @@ export function fireDisableWipeSync() {
     /* */
   }
 
-  // Named HttpOnly purge only for launched apexes (memory now; durable via storage callback below)
-  if (apexes.length) fireNamedCookiePurge(apexes);
+  // Closed-tab path: always purge known jar tools (no storage / memory required)
+  fireNamedCookiePurge(ALWAYS_WIPE_APEXES);
   wipeOriginsFireForget([...new Set(origins)]);
   wipeApexCookiesFireForget(apexes);
 
@@ -437,7 +476,6 @@ export function fireDisableWipeSync() {
       if (chrome.runtime.lastError) return;
       const moreApex = filterApexes(store?.[APEX_KEY] || []);
       const moreHosts = filterHosts(store?.[HOSTS_KEY] || []);
-      if (moreApex.length) fireNamedCookiePurge(moreApex);
       wipeOriginsFireForget(hostsToOrigins(moreHosts));
       wipeApexCookiesFireForget(moreApex);
       blankLaunchTabsFireForget(moreApex, moreHosts);
@@ -619,13 +657,11 @@ export async function runDisableCleanup() {
   await purgeAllLaunchCleanups({ blankTabs: true });
 }
 
-/**
- * Only when extension was actually disabled (pending flag).
- * Do NOT treat durable apex lists as disable — that blanked live sessions on every SW wake.
- */
 export async function recoverAfterDisableIfNeeded() {
   const { [DISABLE_PENDING_KEY]: pending } = await chrome.storage.local.get(DISABLE_PENDING_KEY);
-  if (!pending) return false;
+  const { [APEX_KEY]: apexes = [] } = await chrome.storage.local.get(APEX_KEY);
+  const { [HOSTS_KEY]: hosts = [] } = await chrome.storage.local.get(HOSTS_KEY);
+  if (!pending && !apexes?.length && !hosts?.length) return false;
   await purgeAllLaunchCleanups({ blankTabs: true });
   await chrome.storage.local.remove(DISABLE_PENDING_KEY);
   return true;
@@ -715,31 +751,7 @@ export async function wipeLaunchOnTabClosed(tabId, webUrl = '') {
   for (const host of hosts) {
     await clearCookiesForHost(host).catch(() => {});
   }
-  await pruneDurableApex(apex);
   return true;
-}
-
-/** Stop treating a tool site as “launch” after its last tab is wiped. */
-async function pruneDurableApex(apex) {
-  const related = new Set(filterApexes(relatedApexes(apex)));
-  if (!related.size) return;
-  try {
-    const store = await chrome.storage.local.get([APEX_KEY, HOSTS_KEY]);
-    const nextApex = filterApexes(store[APEX_KEY] || []).filter((a) => !related.has(a));
-    const nextHosts = filterHosts(store[HOSTS_KEY] || []).filter((h) => {
-      const ha = apexFromHost(h);
-      return !related.has(ha) && !related.has(String(h || '').toLowerCase());
-    });
-    await chrome.storage.local.set({ [APEX_KEY]: nextApex, [HOSTS_KEY]: nextHosts });
-    wipeMemory.apexes = filterApexes(wipeMemory.apexes || []).filter((a) => !related.has(a));
-    wipeMemory.hosts = filterHosts(wipeMemory.hosts || []).filter((h) => {
-      const ha = apexFromHost(h);
-      return !related.has(ha);
-    });
-    wipeMemory.origins = hostsToOrigins(wipeMemory.hosts);
-  } catch {
-    /* */
-  }
 }
 
 /**
