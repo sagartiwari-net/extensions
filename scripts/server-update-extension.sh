@@ -11,22 +11,26 @@ git fetch origin main
 git reset --hard origin/main
 echo "HEAD=$(git log -1 --oneline)"
 
-# Save-in-browser column (idempotent)
+# Save-in-browser column (idempotent) — load DB creds only, not NODE_ENV
+# (NODE_ENV=production makes npm ci skip typescript → tsc: command not found)
+MYSQL_USER="ExtensionSystem"
+MYSQL_DATABASE="extensionsystem"
+MYSQL_PASSWORD=""
 if [ -f .env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source .env
-  set +a
+  MYSQL_USER="$(grep -E '^MYSQL_USER=' .env | head -1 | cut -d= -f2- | tr -d '"' || true)"
+  MYSQL_DATABASE="$(grep -E '^MYSQL_DATABASE=' .env | head -1 | cut -d= -f2- | tr -d '"' || true)"
+  MYSQL_PASSWORD="$(grep -E '^MYSQL_PASSWORD=' .env | head -1 | cut -d= -f2- | tr -d '"' || true)"
+  MYSQL_USER="${MYSQL_USER:-ExtensionSystem}"
+  MYSQL_DATABASE="${MYSQL_DATABASE:-extensionsystem}"
 fi
-MYSQL_USER="${MYSQL_USER:-ExtensionSystem}"
-MYSQL_DATABASE="${MYSQL_DATABASE:-extensionsystem}"
-if [ -n "${MYSQL_PASSWORD:-}" ]; then
+if [ -n "${MYSQL_PASSWORD}" ]; then
   mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e \
     "ALTER TABLE tools ADD COLUMN cookie_jar_mode ENUM('auto','browser','extension_only') NOT NULL DEFAULT 'auto' AFTER inject_strategy;" \
     2>/dev/null && echo "cookie_jar_mode: added" || echo "cookie_jar_mode: already present / skipped"
 fi
 
-npm ci
+# Always install devDeps (tsc) even if shell has NODE_ENV=production
+NODE_ENV=development npm ci --include=dev
 npm run build -w @oneclk/shared
 npm run build -w @oneclk/crypto
 npm run build -w @oneclk/api
