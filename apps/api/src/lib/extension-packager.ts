@@ -135,24 +135,47 @@ export function parseBrandSettings(
   };
 }
 
+function parseSettingsObject(settings: unknown): Record<string, unknown> {
+  if (typeof settings === 'string') {
+    try {
+      return JSON.parse(settings) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  if (settings && typeof settings === 'object') {
+    return { ...(settings as Record<string, unknown>) };
+  }
+  return {};
+}
+
 export function mergeBrandIntoSettings(
   settings: unknown,
   brand: ExtensionBrand,
 ): Record<string, unknown> {
-  let obj: Record<string, unknown> = {};
-  if (typeof settings === 'string') {
-    try {
-      obj = JSON.parse(settings) as Record<string, unknown>;
-    } catch {
-      obj = {};
-    }
-  } else if (settings && typeof settings === 'object') {
-    obj = { ...(settings as Record<string, unknown>) };
-  }
+  const obj = parseSettingsObject(settings);
   const { ...safe } = brand;
   obj.extension = { ...safe };
   // Never persist system connection settings from client payloads
   delete (obj.extension as { admin_origin?: string }).admin_origin;
+  return obj;
+}
+
+/** aMember page path used by Access button form.action (per reseller). */
+export function parseAccessPhpPath(settings: unknown): string {
+  const obj = parseSettingsObject(settings);
+  const raw = String(obj.access_php_path || '').trim();
+  return raw.slice(0, 512);
+}
+
+export function mergeAccessPhpPathIntoSettings(
+  settings: unknown,
+  accessPhpPath: string,
+): Record<string, unknown> {
+  const obj = parseSettingsObject(settings);
+  const path = String(accessPhpPath || '').trim().slice(0, 512);
+  if (path) obj.access_php_path = path;
+  else delete obj.access_php_path;
   return obj;
 }
 

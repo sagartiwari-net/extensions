@@ -14,6 +14,7 @@ import { securityIncidentRoutes } from './routes/security-incidents.js';
 import { securityProfileRoutes } from './routes/security-profiles.js';
 import { extensionRoutes } from './routes/extensions.js';
 import { extensionBrandingRoutes } from './routes/extension-branding.js';
+import { accessButtonsRoutes } from './routes/access-buttons.js';
 import { profileRoutes } from './routes/profiles.js';
 
 const app = Fastify({
@@ -67,6 +68,7 @@ await app.register(securityIncidentRoutes);
 await app.register(securityProfileRoutes);
 await app.register(extensionRoutes);
 await app.register(extensionBrandingRoutes);
+await app.register(accessButtonsRoutes);
 await app.register(profileRoutes);
 
 app.setErrorHandler((err, _req, reply) => {

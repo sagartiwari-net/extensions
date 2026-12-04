@@ -10,6 +10,7 @@ import {
   LayoutDashboardIcon,
   LogOutIcon,
   MenuIcon,
+  MousePointerClickIcon,
   PackageIcon,
   PlayIcon,
   ServerIcon,
@@ -40,6 +41,12 @@ const nav = [
       { href: '/tools', label: 'Tools', icon: WrenchIcon, roles: ['master', 'reseller'] },
       { href: '/pools', label: 'Tool groups', icon: CookieIcon, roles: ['master'] },
       { href: '/access', label: 'Access', icon: PlayIcon, roles: ['master', 'reseller'] },
+      {
+        href: '/access-buttons',
+        label: 'Access buttons',
+        icon: MousePointerClickIcon,
+        roles: ['master', 'reseller'],
+      },
     ],
   },
   {
