@@ -129,6 +129,8 @@ import { pageWatchdogSource } from './page-watchdog.js';
     watchdogInjected = true;
     const targetUrl = url || location.href;
     const ping = extPingUrl();
+    // Only via extension scripting API — never <script> textContent.
+    // Host pages (Canva, etc.) block inline scripts via CSP → chrome://extensions Errors.
     try {
       chrome.runtime.sendMessage(
         {
@@ -139,16 +141,6 @@ import { pageWatchdogSource } from './page-watchdog.js';
         },
         () => void chrome.runtime.lastError,
       );
-    } catch {
-      /* */
-    }
-    try {
-      const s = document.createElement('script');
-      s.textContent = `(${watchdogSrc})(${JSON.stringify(targetUrl)}, ${JSON.stringify(
-        cookieNames || [],
-      )}, ${JSON.stringify(ping)});`;
-      (document.documentElement || document.head || document.body).appendChild(s);
-      s.remove();
     } catch {
       /* */
     }
