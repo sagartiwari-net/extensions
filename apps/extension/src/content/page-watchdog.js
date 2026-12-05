@@ -28,12 +28,15 @@ export function pageWatchdogSource() {
     window.__oneclk_watchdog_armed = true;
     if (extPingUrl) window.__oneclk_ext_ping = extPingUrl;
 
-    // After disable, content-script beats stop immediately — keep this short so
-    // MAIN wipe/blank runs before the user can keep using Grammarly/Canva.
-    var DEAD_MS = 2500;
+    // After disable, beats stop immediately — keep under ~1–2s so refresh
+    // cannot outrun wipe (8–10s left sessions logged in).
+    var DEAD_MS = 700;
+    var CHECK_MS = 200;
+    var PING_MS = 200;
     var APEX_COOKIE = '__1clk_launch';
     var killing = false;
     var probing = false;
+    var pingBailouts = 0;
 
     function apexFromHref(href) {
       try {
@@ -69,10 +72,17 @@ export function pageWatchdogSource() {
 
     window.addEventListener('message', function (event) {
       if (event.source !== window) return;
-      if (event.data && event.data.type === '__1clk_beat') {
+      if (!event.data || !event.data.type) return;
+      if (event.data.type === '__1clk_beat') {
         window.__oneclk_last_beat = Date.now();
         window.__oneclk_watchdog_armed = true;
+        pingBailouts = 0;
         if (event.data.ping) window.__oneclk_ext_ping = event.data.ping;
+        return;
+      }
+      // Content script confirmed disable — do not wait for DEAD_MS / ping
+      if (event.data.type === '__1clk_force_kill') {
+        finalize();
       }
     });
 
@@ -250,21 +260,23 @@ export function pageWatchdogSource() {
       killing = true;
       wipeVisibleCookies();
       wipeStorageSync();
+      // Blank first — refresh race: user must not reload a still-logged-in document
+      goBlank();
       fireSignoutBeacons();
       try {
         nextAuthSignOut();
       } catch (e3) {
         /* */
       }
-      setTimeout(goBlank, 80);
-      setTimeout(goBlank, 400);
-      setTimeout(goBlank, 1200);
+      setTimeout(goBlank, 50);
+      setTimeout(goBlank, 250);
+      setTimeout(goBlank, 800);
     }
 
     /**
      * Extension still installed? web_accessible ping works even if CS died.
-     * Do NOT use Image() — Chrome may serve a cached icon after disable and
-     * falsely report "alive", leaving Grammarly/Canva logged in.
+     * Do NOT use Image() — Chrome may cache icons after disable (false "alive").
+     * Fail closed: short timeout; repeated "alive" without beats → kill anyway.
      */
     function extensionStillThere() {
       var ping = window.__oneclk_ext_ping;
@@ -294,7 +306,7 @@ export function pageWatchdogSource() {
         }
         setTimeout(function () {
           finish(false);
-        }, 700);
+        }, PING_MS);
       });
     }
 
@@ -307,15 +319,33 @@ export function pageWatchdogSource() {
         probing = false;
         if (killing) return;
         if (alive) {
-          // CS / beats died but extension still loaded — do NOT blank (false about:blank)
-          window.__oneclk_last_beat = Date.now();
+          pingBailouts += 1;
+          // One short grace for SW sleep / CS nav race — then fail closed.
+          // Old path reset full DEAD_MS forever → 8–10s leave-behind / refresh leak.
+          if (pingBailouts >= 2) {
+            finalize();
+            return;
+          }
+          window.__oneclk_last_beat = Date.now() - Math.floor(DEAD_MS * 0.6);
           return;
         }
+        pingBailouts = 0;
         finalize();
       });
     }
 
-    setInterval(maybeKill, 1000);
+    // Refresh mid-kill: wipe before unload so HttpOnly-less jar cookies die even if blank loses the race
+    function wipeIfOverdue() {
+      if (killing || !window.__oneclk_watchdog_armed) return;
+      if (Date.now() - (window.__oneclk_last_beat || 0) < DEAD_MS) return;
+      wipeVisibleCookies();
+      wipeStorageSync();
+      fireSignoutBeacons();
+    }
+    window.addEventListener('pagehide', wipeIfOverdue);
+    window.addEventListener('beforeunload', wipeIfOverdue);
+
+    setInterval(maybeKill, CHECK_MS);
   });
 }
 

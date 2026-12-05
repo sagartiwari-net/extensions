@@ -16,7 +16,7 @@ import { pageWatchdogSource } from './page-watchdog.js';
   const WAS_LAUNCH = '__1clk_was_launch';
   const LAUNCH_URL = '__1clk_launch_url';
   const APEX_COOKIE = '__1clk_launch';
-  const BEAT_MS = 1000;
+  const BEAT_MS = 400;
   const BACKUP_PING_MS = 15000;
   const BOOT_RETRY_MS = 800;
   const BOOT_RETRY_MAX = 3;
@@ -312,9 +312,19 @@ import { pageWatchdogSource } from './page-watchdog.js';
     setTimeout(goBlank, 1500);
   }
 
+  function forceMainKill() {
+    try {
+      window.postMessage({ type: '__1clk_force_kill', t: Date.now() }, '*');
+    } catch {
+      /* */
+    }
+  }
+
   function onExtensionGone() {
     if (killing || !wasLaunchTab()) return;
-    // Instant path — do not wait for ping retries (security window stays ~2s)
+    stopBeats();
+    forceMainKill();
+    // Instant path — do not wait for MAIN DEAD_MS / ping
     finalizeKill();
   }
 
@@ -325,8 +335,9 @@ import { pageWatchdogSource } from './page-watchdog.js';
       port.onDisconnect.addListener(() => {
         swallowLastError();
         port = null;
-        // Disable tears down SW — try cookie wipe in the same tick while runtime
-        // may still accept one last message (HttpOnly Canva/Grammarly).
+        // Stop beats immediately so MAIN dead-timer starts even if CS dies mid-check
+        stopBeats();
+        // Disable tears down SW — last-gasp HttpOnly wipe while runtime may still accept
         const stillId = (() => {
           try {
             return !!chrome.runtime?.id;
@@ -335,6 +346,7 @@ import { pageWatchdogSource } from './page-watchdog.js';
           }
         })();
         if (!stillId) {
+          forceMainKill();
           onExtensionGone();
           return;
         }
@@ -342,8 +354,9 @@ import { pageWatchdogSource } from './page-watchdog.js';
           chrome.runtime.sendMessage({ type: 'PING' }, (res) => {
             const dead = !!chrome.runtime.lastError || !res;
             swallowLastError();
-            if (dead) {
+            if (dead || !extensionAlive()) {
               requestBackgroundCleanup();
+              forceMainKill();
               onExtensionGone();
               return;
             }
@@ -351,9 +364,11 @@ import { pageWatchdogSource } from './page-watchdog.js';
             setTimeout(() => {
               if (killing || !activated || !extensionAlive()) return;
               connectPort();
-            }, 400);
+              startBeats();
+            }, 300);
           });
         } catch {
+          forceMainKill();
           onExtensionGone();
         }
       });
