@@ -212,17 +212,24 @@ async function obfuscateDist() {
   // DigitaVision-style unreadability. Milder on service worker (must boot reliably).
   // CRITICAL: disableConsoleOutput injects `window` — MV3 SW has no window → registration
   // fails with "Uncaught ReferenceError: window is not defined" / status code 15.
+  // CRITICAL: content scripts MUST use browser-no-eval. Host pages (Canva, etc.) ship
+  // strict CSP — obfuscator `eval`/`new Function` → "Executing inline script violates CSP".
   const targets = [
-    { rel: 'background.js', strong: false },
-    { rel: 'content/member.js', strong: true },
-    { rel: 'content/guard.js', strong: true },
-    { rel: 'popup/popup.js', strong: true },
+    { rel: 'background.js', kind: 'sw' },
+    { rel: 'content/member.js', kind: 'content' },
+    { rel: 'content/guard.js', kind: 'content' },
+    { rel: 'popup/popup.js', kind: 'ui' },
   ];
-  for (const { rel, strong } of targets) {
+  for (const { rel, kind } of targets) {
     const full = join(outdir, rel);
     if (!existsSync(full)) continue;
     const source = readFileSync(full, 'utf8');
-    const isSw = rel === 'background.js';
+    // Content: esbuild minify only — skip obfuscator (CSP-safe on tool sites).
+    if (kind === 'content') {
+      continue;
+    }
+    const isSw = kind === 'sw';
+    const strong = kind === 'ui';
     const result = JavaScriptObfuscator.obfuscate(source, {
       compact: true,
       controlFlowFlattening: strong,
@@ -245,12 +252,18 @@ async function obfuscateDist() {
       stringArrayThreshold: strong ? 0.85 : isSw ? 0.5 : 0.75,
       transformObjectKeys: strong,
       unicodeEscapeSequence: false,
-      // browser-no-eval avoids Function()+window console shim paths in SW.
-      target: isSw ? 'browser-no-eval' : 'browser',
+      target: 'browser-no-eval',
     });
     writeFileSync(full, result.getObfuscatedCode());
   }
-  console.log('obfuscated', targets.map((t) => `${t.rel}${t.strong ? '' : '(sw-safe)'}`).join(', '));
+  console.log(
+    'obfuscated',
+    targets
+      .map((t) =>
+        t.kind === 'content' ? `${t.rel}(minify-only)` : t.kind === 'sw' ? `${t.rel}(sw-safe)` : t.rel,
+      )
+      .join(', '),
+  );
 }
 
 if (watch) {
