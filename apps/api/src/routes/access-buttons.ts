@@ -5,9 +5,11 @@ import { pool } from '../db.js';
 import { sendErr, scopedResellerId } from '../authz.js';
 import { requireUser } from '../session.js';
 import {
+  buildIdFromFileHashes,
   mergeAccessButtonsIntoSettings,
   parseAccessPhpPath,
   parseBrandSettings,
+  parseExtensionBuildId,
   parseExtensionDownloadUrl,
 } from '../lib/extension-packager.js';
 
@@ -59,12 +61,30 @@ export const accessButtonsRoutes: FastifyPluginAsync = async (app) => {
         parseExtensionDownloadUrl(row.settings) ||
         brand.membership_home ||
         '';
+      const [regs] = await pool.query<RowDataPacket[]>(
+        `SELECT file_hashes FROM extension_registrations
+         WHERE reseller_id = ? AND is_active = 1 LIMIT 1`,
+        [row.id],
+      );
+      let hashes: Record<string, string> = {};
+      try {
+        const raw = regs[0]?.file_hashes;
+        hashes = typeof raw === 'string' ? JSON.parse(raw) : raw || {};
+      } catch {
+        hashes = {};
+      }
+      const buildId =
+        parseExtensionBuildId(row.settings) ||
+        brand.build_id ||
+        buildIdFromFileHashes(hashes) ||
+        '';
       return {
         success: true,
         item: {
           slug: row.slug,
           indicator_id: `oneclk-v2-${row.slug}`,
           version: brand.version || '1.0.0',
+          build_id: buildId,
           download_url: download,
           name: brand.name || row.name,
         },
@@ -106,6 +126,7 @@ export const accessButtonsRoutes: FastifyPluginAsync = async (app) => {
           extension_download_url:
             parseExtensionDownloadUrl(row.settings) || brand.membership_home || '',
           extension_version: brand.version || '1.0.0',
+          extension_build_id: parseExtensionBuildId(row.settings) || brand.build_id || '',
           indicator_id: `oneclk-v2-${row.slug}`,
           tools: tools.map((t) => ({
             id: t.id,

@@ -144,9 +144,11 @@ export const extensionBrandingRoutes: FastifyPluginAsync = async (app) => {
         const nextBrand = {
           ...brand,
           version: packed.version,
+          build_id: packed.buildId,
           last_generated_at: new Date().toISOString(),
         };
         const settings = mergeBrandIntoSettings(row.settings, nextBrand);
+        (settings as { extension_build_id?: string }).extension_build_id = packed.buildId;
         await pool.query('UPDATE resellers SET settings = ? WHERE id = ?', [
           JSON.stringify(settings),
           id,

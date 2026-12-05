@@ -24,6 +24,7 @@ type AccessConfig = {
   access_php_path: string;
   extension_download_url: string;
   extension_version: string;
+  extension_build_id: string;
   indicator_id: string;
   tools: ToolRow[];
 };
@@ -50,6 +51,7 @@ function buildSnippet(opts: {
   slug: string;
   indicatorId: string;
   expectedVersion: string;
+  expectedBuildId: string;
   tools: ToolRow[];
 }) {
   const path = opts.actionPath.trim() || '/users/extaccess.php';
@@ -81,6 +83,7 @@ function buildSnippet(opts: {
   data-slug="${escapeAttr(opts.slug)}"
   data-indicator="${escapeAttr(opts.indicatorId)}"
   data-expect="${escapeAttr(opts.expectedVersion)}"
+  data-build="${escapeAttr(opts.expectedBuildId)}"
   data-download="${escapeAttr(download)}"
   data-action="${escapeAttr(path)}">
   <div class="tm-install">
@@ -96,23 +99,22 @@ function buildSnippet(opts: {
   var slug = root.getAttribute('data-slug') || '';
   var indicatorId = root.getAttribute('data-indicator') || ('oneclk-v2-' + slug);
   var expectVer = root.getAttribute('data-expect') || '';
+  var expectBuild = root.getAttribute('data-build') || '';
   var download = root.getAttribute('data-download') || '#';
   var action = root.getAttribute('data-action') || '/users/extaccess.php';
   var link = document.getElementById('tm-download-link');
   if (link) link.href = download;
 
-  function verOk(got, expect) {
-    if (!expect) return !!got;
-    return String(got || '') === String(expect);
-  }
-
   function extensionReady() {
     var el = document.getElementById(indicatorId);
     if (!el) return false;
-    var got = el.getAttribute('data-version') || (el.dataset && el.dataset.version) || '';
-    // Old packs without data-version → treat as outdated
-    if (!got) return false;
-    return verOk(got, expectVer);
+    var gotVer = el.getAttribute('data-version') || (el.dataset && el.dataset.version) || '';
+    var gotBuild = el.getAttribute('data-build') || (el.dataset && el.dataset.build) || '';
+    // Prefer build_id (changes every Generate). Fallback to version.
+    if (expectBuild) return !!gotBuild && String(gotBuild) === String(expectBuild);
+    if (!gotVer) return false;
+    if (!expectVer) return true;
+    return String(gotVer) === String(expectVer);
   }
 
   function applyGate() {
@@ -120,33 +122,41 @@ function buildSnippet(opts: {
     else root.classList.remove('tm-ready');
   }
 
-  // Live version from panel (after new ZIP generate, no need to re-paste HTML)
-  try {
-    fetch('https://panel.1clkaccess.store/api/extensions/member-gate?client_slug=' + encodeURIComponent(slug), {
-      credentials: 'omit',
-      cache: 'no-store'
-    }).then(function (r) { return r.json(); }).then(function (j) {
-      var item = j && j.item;
-      if (!item) return;
-      if (item.version) {
-        expectVer = String(item.version);
-        root.setAttribute('data-expect', expectVer);
-      }
-      if (item.download_url) {
-        download = String(item.download_url);
-        root.setAttribute('data-download', download);
-        if (link) link.href = download;
-      }
-      if (item.indicator_id) {
-        indicatorId = String(item.indicator_id);
-        root.setAttribute('data-indicator', indicatorId);
-      }
-      applyGate();
-    }).catch(function () {});
-  } catch (e) {}
+  // Live required build from panel — after My extension → Generate, no HTML re-paste needed
+  function refreshGate() {
+    try {
+      fetch('https://panel.1clkaccess.store/api/extensions/member-gate?client_slug=' + encodeURIComponent(slug) + '&_=' + Date.now(), {
+        credentials: 'omit',
+        cache: 'no-store'
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        var item = j && j.item;
+        if (!item) return;
+        if (item.build_id) {
+          expectBuild = String(item.build_id);
+          root.setAttribute('data-build', expectBuild);
+        }
+        if (item.version) {
+          expectVer = String(item.version);
+          root.setAttribute('data-expect', expectVer);
+        }
+        if (item.download_url) {
+          download = String(item.download_url);
+          root.setAttribute('data-download', download);
+          if (link) link.href = download;
+        }
+        if (item.indicator_id) {
+          indicatorId = String(item.indicator_id);
+          root.setAttribute('data-indicator', indicatorId);
+        }
+        applyGate();
+      }).catch(function () {});
+    } catch (e) {}
+  }
 
+  refreshGate();
   applyGate();
-  setInterval(applyGate, 1200);
+  setInterval(applyGate, 1000);
+  setInterval(refreshGate, 15000);
 
   root.addEventListener('click', function (ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest('.access-btn') : null;
@@ -244,6 +254,7 @@ export default function AccessButtonsPage() {
       slug: config.slug,
       indicatorId: config.indicator_id,
       expectedVersion: config.extension_version,
+      expectedBuildId: config.extension_build_id || '',
       tools: selectedTools,
     });
   }, [config, path, downloadUrl, selectedTools]);
@@ -348,9 +359,15 @@ export default function AccessButtonsPage() {
 
       {config ? (
         <p className="mb-3 text-xs text-muted-foreground">
-          Current pack version <code>{config.extension_version}</code> · indicator{' '}
-          <code>{config.indicator_id}</code> — after My extension → Generate, re-copy is optional
-          (snippet also fetches live version).
+          Current pack <code>v{config.extension_version}</code>
+          {config.extension_build_id ? (
+            <>
+              {' '}
+              · build <code>{config.extension_build_id}</code>
+            </>
+          ) : null}{' '}
+          · indicator <code>{config.indicator_id}</code>. After My extension → Generate, members
+          auto-see Download (page polls panel — no HTML re-paste).
         </p>
       ) : null}
 

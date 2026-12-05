@@ -24,14 +24,38 @@ export type ExtensionBrand = {
   icon_relpath: string | null;
   version: string;
   last_generated_at: string | null;
+  /** Unique per ZIP generate — member Access buttons poll this (no HTML re-paste). */
+  build_id?: string | null;
 };
 
 export type PackResult = {
   zipPath: string;
   version: string;
+  buildId: string;
   fileHashes: Record<string, string>;
   workDir: string;
 };
+
+/** Stable short id from integrity hashes (fallback when settings lack build_id). */
+export function buildIdFromFileHashes(hashes: Record<string, string> | null | undefined): string {
+  if (!hashes || !Object.keys(hashes).length) return '';
+  const canonical = Object.keys(hashes)
+    .sort()
+    .map((k) => `${k}:${hashes[k]}`)
+    .join('|');
+  return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+}
+
+export function parseExtensionBuildId(settings: unknown): string {
+  const obj = parseSettingsObject(settings);
+  const top = String(obj.extension_build_id || '').trim();
+  if (top) return top.slice(0, 64);
+  const ext =
+    obj.extension && typeof obj.extension === 'object'
+      ? (obj.extension as Record<string, unknown>)
+      : {};
+  return String(ext.build_id || '').trim().slice(0, 64);
+}
 
 function hashTree(dir: string, base = dir, out: Record<string, string> = {}) {
   for (const name of readdirSync(dir)) {
@@ -88,6 +112,7 @@ export function defaultBrand(slug: string, name: string): ExtensionBrand {
     icon_relpath: null,
     version: '1.0.0',
     last_generated_at: null,
+    build_id: null,
   };
 }
 
@@ -132,6 +157,7 @@ export function parseBrandSettings(
     icon_relpath: ext.icon_relpath ? String(ext.icon_relpath) : null,
     version: String(ext.version || base.version),
     last_generated_at: ext.last_generated_at ? String(ext.last_generated_at) : null,
+    build_id: ext.build_id ? String(ext.build_id) : null,
   };
 }
 
@@ -310,6 +336,11 @@ export async function packResellerExtension(input: {
   }
 
   const version = bumpVersion(input.brand.version || '1.0.0');
+  // New id every generate — member page polls this so Access HTML need not be re-pasted.
+  const buildId = createHash('sha256')
+    .update(`${input.slug}:${version}:${Date.now()}:${randomBytes(8).toString('hex')}`)
+    .digest('hex')
+    .slice(0, 16);
   const memberHost = hostFromUrlOrDomain(input.brand.member_domain);
   const membershipHome =
     input.brand.membership_home?.trim() ||
@@ -381,6 +412,7 @@ export const CLIENT_CONFIG = ${JSON.stringify(
       EXTERNALLY_CONNECTABLE: [...external],
       INDICATOR_ID: `oneclk-v2-${input.slug}`,
       VERSION: version,
+      BUILD_ID: buildId,
       INTEGRITY_FILES: integrityFiles,
     },
     null,
@@ -407,7 +439,7 @@ export const CLIENT_CONFIG = ${JSON.stringify(
     rmSync(zipPath, { force: true });
     await zipDirectory(outdir, zipPath);
 
-    return { zipPath, version, fileHashes: hashes, workDir };
+    return { zipPath, version, buildId, fileHashes: hashes, workDir };
   } finally {
     rmSync(configPath, { force: true });
   }

@@ -11,8 +11,9 @@ import { CLIENT_CONFIG } from '../config.gen.js';
   }
   el.dataset.oneclk = CLIENT_CONFIG.SLUG;
   el.dataset.slug = CLIENT_CONFIG.SLUG;
-  // Page Access-buttons JS reads this to gate tool buttons vs download CTA
+  // Page Access-buttons JS reads these to gate tool buttons vs download CTA
   el.dataset.version = String(CLIENT_CONFIG.VERSION || '0');
+  el.dataset.build = String(CLIENT_CONFIG.BUILD_ID || '');
 })();
 
 function handleLaunchDetail(detail) {
