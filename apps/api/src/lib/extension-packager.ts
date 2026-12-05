@@ -168,15 +168,37 @@ export function parseAccessPhpPath(settings: unknown): string {
   return raw.slice(0, 512);
 }
 
+/** Member-facing URL where they download / install the extension ZIP. */
+export function parseExtensionDownloadUrl(settings: unknown): string {
+  const obj = parseSettingsObject(settings);
+  const raw = String(obj.extension_download_url || '').trim();
+  return raw.slice(0, 1024);
+}
+
+export function mergeAccessButtonsIntoSettings(
+  settings: unknown,
+  opts: { access_php_path?: string; extension_download_url?: string },
+): Record<string, unknown> {
+  const obj = parseSettingsObject(settings);
+  if (opts.access_php_path !== undefined) {
+    const path = String(opts.access_php_path || '').trim().slice(0, 512);
+    if (path) obj.access_php_path = path;
+    else delete obj.access_php_path;
+  }
+  if (opts.extension_download_url !== undefined) {
+    const url = String(opts.extension_download_url || '').trim().slice(0, 1024);
+    if (url) obj.extension_download_url = url;
+    else delete obj.extension_download_url;
+  }
+  return obj;
+}
+
+/** @deprecated use mergeAccessButtonsIntoSettings */
 export function mergeAccessPhpPathIntoSettings(
   settings: unknown,
   accessPhpPath: string,
 ): Record<string, unknown> {
-  const obj = parseSettingsObject(settings);
-  const path = String(accessPhpPath || '').trim().slice(0, 512);
-  if (path) obj.access_php_path = path;
-  else delete obj.access_php_path;
-  return obj;
+  return mergeAccessButtonsIntoSettings(settings, { access_php_path: accessPhpPath });
 }
 
 export function iconAbsPath(rel: string | null): string | null {
@@ -358,6 +380,7 @@ export const CLIENT_CONFIG = ${JSON.stringify(
       MEMBERSHIP_HOME: membershipHome || env.adminOrigin.replace(/\/?$/, '/'),
       EXTERNALLY_CONNECTABLE: [...external],
       INDICATOR_ID: `oneclk-v2-${input.slug}`,
+      VERSION: version,
       INTEGRITY_FILES: integrityFiles,
     },
     null,

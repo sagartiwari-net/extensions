@@ -95,6 +95,7 @@ const INTEGRITY_FILES = [
 
 const configOut = {
   ...CLIENT_CONFIG,
+  VERSION: version,
   INTEGRITY_FILES,
 };
 

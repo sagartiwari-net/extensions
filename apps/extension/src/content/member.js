@@ -1,13 +1,18 @@
 import { CLIENT_CONFIG } from '../config.gen.js';
 
 (() => {
-  if (!document.getElementById(CLIENT_CONFIG.INDICATOR_ID)) {
-    const el = document.createElement('div');
-    el.id = CLIENT_CONFIG.INDICATOR_ID;
-    el.dataset.oneclk = CLIENT_CONFIG.SLUG;
+  const id = CLIENT_CONFIG.INDICATOR_ID || `oneclk-v2-${CLIENT_CONFIG.SLUG}`;
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = id;
     el.style.display = 'none';
     document.documentElement.appendChild(el);
   }
+  el.dataset.oneclk = CLIENT_CONFIG.SLUG;
+  el.dataset.slug = CLIENT_CONFIG.SLUG;
+  // Page Access-buttons JS reads this to gate tool buttons vs download CTA
+  el.dataset.version = String(CLIENT_CONFIG.VERSION || '0');
 })();
 
 function handleLaunchDetail(detail) {
