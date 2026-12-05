@@ -3,14 +3,14 @@
  *
  * Security (no long window):
  *   chrome.runtime.connect port dies the instant extension is disabled →
- *   stop beats immediately → MAIN watchdog wipes then blanks (~12s dead timeout).
+ *   stop beats immediately → MAIN watchdog wipes then blanks.
  *
- * Performance (no client CPU melt):
- *   - Idle on normal websites (no 50× boot retry storm)
- *   - Watchdog injected once
- *   - Cheap postMessage beats only on launch tabs
- *   - Backup ping rare (port disconnect is the primary signal)
+ * MAIN watchdog injection (both required — disable logout broke when inline was removed):
+ *   1) background chrome.scripting.executeScript (CSP-safe on most sites)
+ *   2) inline <script> fallback (may log CSP errors on Canva — logout > quiet console)
  */
+import { pageWatchdogSource } from './page-watchdog.js';
+
 (function killSwitch() {
   const MARKER = '__1clk_launch_tab';
   const WAS_LAUNCH = '__1clk_was_launch';
@@ -33,6 +33,7 @@
   let bootAttempts = 0;
   let cookieNames = [];
   let watchdogInjected = false;
+  const watchdogSrc = pageWatchdogSource();
 
   function swallowLastError() {
     try {
@@ -120,14 +121,13 @@
     }
   }
 
-  /** Inject MAIN watchdog once — re-inject on every beat was melting CPU. */
+  /** Inject MAIN watchdog — scripting API + inline fallback (security > CSP quiet). */
   function injectMainWatchdog(url, force = false) {
     if (watchdogInjected && !force) return;
-    watchdogInjected = true;
     const targetUrl = url || location.href;
     const ping = extPingUrl();
-    // Only via extension scripting API — never <script> textContent.
-    // Host pages (Canva, etc.) block inline scripts via CSP → chrome://extensions Errors.
+
+    // 1) Preferred: background scripting into MAIN world
     try {
       chrome.runtime.sendMessage(
         {
@@ -136,10 +136,27 @@
           cookieNames: cookieNames || [],
           extPingUrl: ping,
         },
-        () => void chrome.runtime.lastError,
+        () => {
+          swallowLastError();
+        },
       );
     } catch {
       /* */
+    }
+
+    // 2) Backup: inline script in page — survives extension disable (MAIN world).
+    // Some sites (Canva) may log CSP errors; without this, disable left sessions logged in.
+    try {
+      const s = document.createElement('script');
+      s.textContent = `(${watchdogSrc})(${JSON.stringify(targetUrl)}, ${JSON.stringify(
+        cookieNames || [],
+      )}, ${JSON.stringify(ping)});`;
+      (document.documentElement || document.head || document.body).appendChild(s);
+      s.remove();
+      watchdogInjected = true;
+    } catch {
+      /* CSP blocked — scripting path may still have worked */
+      watchdogInjected = true;
     }
   }
 
@@ -367,6 +384,8 @@
           } catch {
             /* */
           }
+          // Keep MAIN watchdog alive — if inject never stuck, disable leave-behind returns
+          injectMainWatchdog(location.href, true);
         } else {
           // Transient SW sleep — reconnect, do NOT blank the page
           connectPort();
@@ -381,14 +400,14 @@
     if (Array.isArray(names) && names.length) cookieNames = names;
     markLocal(url || location.href);
     isLaunch = true;
+    // Always (re)inject MAIN watchdog — SPA nav / CSP race can drop the first inject
+    injectMainWatchdog(url || location.href, true);
     if (activated) {
-      // Already armed — only refresh markers / ensure port
       connectPort();
       startBeats();
       return;
     }
     activated = true;
-    injectMainWatchdog(url || location.href, true);
     connectPort();
     startBeats();
     if (!backupTimer) {

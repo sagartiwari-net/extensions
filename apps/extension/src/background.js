@@ -75,15 +75,22 @@ async function injectPageWatchdog(tabId, launchUrl, cookieNames = [], extPingUrl
   await markLaunchTabIsolated(tabId, launchUrl);
   await chrome.storage.local.set({ oneclk_active_cookie_names: cookieNames || [] });
   const ping = extPingUrl || chrome.runtime.getURL('ping.txt');
+  const source = pageWatchdogSource();
   // Pass watchdog source as arg — pageWatchdogMainWorld cannot import modules in MAIN world
-  await chrome.scripting
-    .executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      func: pageWatchdogMainWorld,
-      args: [pageWatchdogSource(), launchUrl || '', cookieNames || [], ping],
-    })
-    .catch(() => {});
+  // Retry twice — SPA navigations / "Receiving end does not exist" used to skip MAIN inject.
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: pageWatchdogMainWorld,
+        args: [source, launchUrl || '', cookieNames || [], ping],
+      });
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   await notifyLaunchTab(tabId, launchUrl, cookieNames);
 }
 

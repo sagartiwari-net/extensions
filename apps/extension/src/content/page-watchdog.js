@@ -23,7 +23,9 @@ export function pageWatchdogSource() {
     window.__oneclk_page_watchdog = true;
     window.__oneclk_watchdog_names = Array.isArray(cookieNames) ? cookieNames : [];
     window.__oneclk_last_beat = Date.now();
-    window.__oneclk_watchdog_armed = false;
+    // Arm immediately — waiting only for CS beats left sessions logged in when
+    // inject raced ahead of kill-switch activate (or beats never arrived).
+    window.__oneclk_watchdog_armed = true;
     if (extPingUrl) window.__oneclk_ext_ping = extPingUrl;
 
     // After disable, content-script beats stop immediately — keep this short so

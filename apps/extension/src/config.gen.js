@@ -17,6 +17,7 @@ export const CLIENT_CONFIG = {
     "http://localhost/*"
   ],
   "INDICATOR_ID": "oneclk-v2-installed",
+  "VERSION": "0.1.0",
   "INTEGRITY_FILES": [
     "manifest.json",
     "background.js",
