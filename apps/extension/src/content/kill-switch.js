@@ -3,11 +3,13 @@
  *
  * Security (no long window):
  *   chrome.runtime.connect port dies the instant extension is disabled →
- *   stop beats immediately → MAIN watchdog wipes then blanks.
+ *   stop beats immediately → MAIN watchdog wipes then blanks (~12s dead timeout).
  *
- * MAIN watchdog injection (both required — disable logout broke when inline was removed):
- *   1) background chrome.scripting.executeScript (CSP-safe on most sites)
- *   2) inline <script> fallback (may log CSP errors on Canva — logout > quiet console)
+ * Performance (no client CPU melt):
+ *   - Idle on normal websites (no 50× boot retry storm)
+ *   - Watchdog injected once
+ *   - Cheap postMessage beats only on launch tabs
+ *   - Backup ping rare (port disconnect is the primary signal)
  */
 import { pageWatchdogSource } from './page-watchdog.js';
 
@@ -16,7 +18,7 @@ import { pageWatchdogSource } from './page-watchdog.js';
   const WAS_LAUNCH = '__1clk_was_launch';
   const LAUNCH_URL = '__1clk_launch_url';
   const APEX_COOKIE = '__1clk_launch';
-  const BEAT_MS = 400;
+  const BEAT_MS = 1000;
   const BACKUP_PING_MS = 15000;
   const BOOT_RETRY_MS = 800;
   const BOOT_RETRY_MAX = 3;
@@ -121,13 +123,12 @@ import { pageWatchdogSource } from './page-watchdog.js';
     }
   }
 
-  /** Inject MAIN watchdog — scripting API + inline fallback (security > CSP quiet). */
+  /** Inject MAIN watchdog once — re-inject on every beat was melting CPU. */
   function injectMainWatchdog(url, force = false) {
     if (watchdogInjected && !force) return;
+    watchdogInjected = true;
     const targetUrl = url || location.href;
     const ping = extPingUrl();
-
-    // 1) Preferred: background scripting into MAIN world
     try {
       chrome.runtime.sendMessage(
         {
@@ -136,16 +137,11 @@ import { pageWatchdogSource } from './page-watchdog.js';
           cookieNames: cookieNames || [],
           extPingUrl: ping,
         },
-        () => {
-          swallowLastError();
-        },
+        () => void chrome.runtime.lastError,
       );
     } catch {
       /* */
     }
-
-    // 2) Backup: inline script in page — survives extension disable (MAIN world).
-    // Some sites (Canva) may log CSP errors; without this, disable left sessions logged in.
     try {
       const s = document.createElement('script');
       s.textContent = `(${watchdogSrc})(${JSON.stringify(targetUrl)}, ${JSON.stringify(
@@ -153,10 +149,8 @@ import { pageWatchdogSource } from './page-watchdog.js';
       )}, ${JSON.stringify(ping)});`;
       (document.documentElement || document.head || document.body).appendChild(s);
       s.remove();
-      watchdogInjected = true;
     } catch {
-      /* CSP blocked — scripting path may still have worked */
-      watchdogInjected = true;
+      /* */
     }
   }
 
@@ -214,14 +208,6 @@ import { pageWatchdogSource } from './page-watchdog.js';
           'isGrammarlyUser',
           'last_authn_event',
           'gnar_containerId',
-          'ASI',
-          'CCDA',
-          'CDI',
-          'CL',
-          'CSession',
-          'cs_session',
-          'CAAT',
-          'CSAK',
           APEX_COOKIE,
         ]),
       );
@@ -312,19 +298,9 @@ import { pageWatchdogSource } from './page-watchdog.js';
     setTimeout(goBlank, 1500);
   }
 
-  function forceMainKill() {
-    try {
-      window.postMessage({ type: '__1clk_force_kill', t: Date.now() }, '*');
-    } catch {
-      /* */
-    }
-  }
-
   function onExtensionGone() {
     if (killing || !wasLaunchTab()) return;
-    stopBeats();
-    forceMainKill();
-    // Instant path — do not wait for MAIN DEAD_MS / ping
+    // Instant path — do not wait for ping retries (security window stays ~2s)
     finalizeKill();
   }
 
@@ -335,42 +311,16 @@ import { pageWatchdogSource } from './page-watchdog.js';
       port.onDisconnect.addListener(() => {
         swallowLastError();
         port = null;
-        // Stop beats immediately so MAIN dead-timer starts even if CS dies mid-check
-        stopBeats();
-        // Disable tears down SW — last-gasp HttpOnly wipe while runtime may still accept
-        const stillId = (() => {
-          try {
-            return !!chrome.runtime?.id;
-          } catch {
-            return false;
-          }
-        })();
-        if (!stillId) {
-          forceMainKill();
+        // Extension disabled/reloaded OR SW killed. Prefer kill if runtime is gone.
+        if (!extensionAlive()) {
           onExtensionGone();
           return;
         }
-        try {
-          chrome.runtime.sendMessage({ type: 'PING' }, (res) => {
-            const dead = !!chrome.runtime.lastError || !res;
-            swallowLastError();
-            if (dead || !extensionAlive()) {
-              requestBackgroundCleanup();
-              forceMainKill();
-              onExtensionGone();
-              return;
-            }
-            // SW sleep — reconnect quietly (not a disable)
-            setTimeout(() => {
-              if (killing || !activated || !extensionAlive()) return;
-              connectPort();
-              startBeats();
-            }, 300);
-          });
-        } catch {
-          forceMainKill();
-          onExtensionGone();
-        }
+        // SW sleep — reconnect quietly (not a disable)
+        setTimeout(() => {
+          if (killing || !activated || !extensionAlive()) return;
+          connectPort();
+        }, 500);
       });
     } catch {
       port = null;
@@ -399,8 +349,6 @@ import { pageWatchdogSource } from './page-watchdog.js';
           } catch {
             /* */
           }
-          // Keep MAIN watchdog alive — if inject never stuck, disable leave-behind returns
-          injectMainWatchdog(location.href, true);
         } else {
           // Transient SW sleep — reconnect, do NOT blank the page
           connectPort();
@@ -415,14 +363,14 @@ import { pageWatchdogSource } from './page-watchdog.js';
     if (Array.isArray(names) && names.length) cookieNames = names;
     markLocal(url || location.href);
     isLaunch = true;
-    // Always (re)inject MAIN watchdog — SPA nav / CSP race can drop the first inject
-    injectMainWatchdog(url || location.href, true);
     if (activated) {
+      // Already armed — only refresh markers / ensure port
       connectPort();
       startBeats();
       return;
     }
     activated = true;
+    injectMainWatchdog(url || location.href, true);
     connectPort();
     startBeats();
     if (!backupTimer) {

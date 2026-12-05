@@ -35,7 +35,7 @@ import {
   seedJarCookiesMultiHost,
   syncJarCookiesForUrl,
 } from './lib/multi-host-cookies.js';
-import { pageWatchdogMainWorld, pageWatchdogSource } from './content/page-watchdog.js';
+import { installOneClkWatchdog } from './content/page-watchdog.js';
 import {
   isLaunchUrl,
   markLaunchTabIsolated,
@@ -75,16 +75,16 @@ async function injectPageWatchdog(tabId, launchUrl, cookieNames = [], extPingUrl
   await markLaunchTabIsolated(tabId, launchUrl);
   await chrome.storage.local.set({ oneclk_active_cookie_names: cookieNames || [] });
   const ping = extPingUrl || chrome.runtime.getURL('ping.txt');
-  const source = pageWatchdogSource();
-  // Pass watchdog source as arg — pageWatchdogMainWorld cannot import modules in MAIN world
-  // Retry twice — SPA navigations / "Receiving end does not exist" used to skip MAIN inject.
+  // Inject the watchdog function DIRECTLY — no page-world eval (Canva CSP blocks eval).
+  // Chrome serializes installOneClkWatchdog into MAIN; this is the path that worked at 6dbdcf5
+  // plus CSP-safe execution (eval wrapper broke disable logout after the CSP fixes).
   for (let i = 0; i < 2; i += 1) {
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
         world: 'MAIN',
-        func: pageWatchdogMainWorld,
-        args: [source, launchUrl || '', cookieNames || [], ping],
+        func: installOneClkWatchdog,
+        args: [launchUrl || '', cookieNames || [], ping],
       });
       break;
     } catch {
