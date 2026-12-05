@@ -260,7 +260,21 @@ const GRAMMARLY_HOSTS = [
   'subscription.grammarly.com',
 ];
 
-const CANVA_COOKIE_NAMES = ['ASI', 'CCDA', 'CDI', 'CL', 'CSession', 'cs_session'];
+const CANVA_COOKIE_NAMES = [
+  'ASI',
+  'CCDA',
+  'CDI',
+  'CL',
+  'CSession',
+  'cs_session',
+  'CAAT',
+  'CSAK',
+  'beaconSessionId',
+  'CAPG',
+  'CS',
+  'access',
+  'refresh',
+];
 
 const CANVA_HOSTS = [
   'canva.com',
@@ -271,6 +285,7 @@ const CANVA_HOSTS = [
   'media.canva.com',
   'document.canva.com',
   'static.canva.com',
+  'www.canva.cn',
 ];
 
 function purgeNamedOnHosts(names, hosts) {
@@ -442,10 +457,32 @@ export function fireDisableWipeSync() {
     /* */
   }
 
-  // Closed-tab path: always purge known jar tools (no storage / memory required)
+  // Closed-tab / disable path: always purge known jar tools (no storage required)
   fireNamedCookiePurge(ALWAYS_WIPE_APEXES);
   wipeOriginsFireForget([...new Set(origins)]);
   wipeApexCookiesFireForget(apexes);
+  // Extra getAll sweep — Canva/Grammarly plant cookies on odd subdomains
+  try {
+    for (const apex of ALWAYS_WIPE_APEXES) {
+      chrome.cookies.getAll({ domain: apex }, (list) => {
+        for (const c of list || []) {
+          const host = String(c.domain || apex).replace(/^\./, '');
+          if (isWhitelistedHost(host)) continue;
+          const path = c.path || '/';
+          try {
+            chrome.cookies.remove(
+              { url: `https://${host}${path}`, name: c.name },
+              () => void chrome.runtime.lastError,
+            );
+          } catch {
+            /* */
+          }
+        }
+      });
+    }
+  } catch {
+    /* */
+  }
 
   for (const snap of snaps) {
     if (!snap?.name) continue;

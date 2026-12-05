@@ -26,7 +26,9 @@ export function pageWatchdogSource() {
     window.__oneclk_watchdog_armed = false;
     if (extPingUrl) window.__oneclk_ext_ping = extPingUrl;
 
-    var DEAD_MS = 8000;
+    // After disable, content-script beats stop immediately — keep this short so
+    // MAIN wipe/blank runs before the user can keep using Grammarly/Canva.
+    var DEAD_MS = 2500;
     var APEX_COOKIE = '__1clk_launch';
     var killing = false;
     var probing = false;
@@ -89,6 +91,14 @@ export function pageWatchdogSource() {
         isGrammarlyUser: 1,
         last_authn_event: 1,
         gnar_containerId: 1,
+        ASI: 1,
+        CCDA: 1,
+        CDI: 1,
+        CL: 1,
+        CSession: 1,
+        cs_session: 1,
+        CAAT: 1,
+        CSAK: 1,
       };
       var list = window.__oneclk_watchdog_names || [];
       for (var i = 0; i < list.length; i++) names[list[i]] = 1;
@@ -249,7 +259,11 @@ export function pageWatchdogSource() {
       setTimeout(goBlank, 1200);
     }
 
-    /** Extension still installed? web_accessible ping works even if content script died. */
+    /**
+     * Extension still installed? web_accessible ping works even if CS died.
+     * Do NOT use Image() — Chrome may serve a cached icon after disable and
+     * falsely report "alive", leaving Grammarly/Canva logged in.
+     */
     function extensionStillThere() {
       var ping = window.__oneclk_ext_ping;
       if (!ping) return Promise.resolve(false);
@@ -261,10 +275,11 @@ export function pageWatchdogSource() {
           resolve(!!ok);
         };
         try {
-          fetch(ping + '?t=' + Date.now(), {
+          fetch(ping + '?t=' + Date.now() + '&r=' + Math.random(), {
             method: 'GET',
             cache: 'no-store',
             credentials: 'omit',
+            redirect: 'error',
           })
             .then(function (r) {
               finish(!!(r && r.ok));
@@ -275,22 +290,9 @@ export function pageWatchdogSource() {
         } catch (e) {
           finish(false);
         }
-        // Image fallback if fetch blocked
-        try {
-          var img = new Image();
-          img.onload = function () {
-            finish(true);
-          };
-          img.onerror = function () {
-            /* fetch decides */
-          };
-          img.src = ping.replace(/ping\.txt.*/, 'icons/icon-16.png') + '?t=' + Date.now();
-        } catch (e2) {
-          /* */
-        }
         setTimeout(function () {
           finish(false);
-        }, 1500);
+        }, 700);
       });
     }
 

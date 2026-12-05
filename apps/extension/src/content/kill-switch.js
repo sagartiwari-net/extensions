@@ -197,6 +197,14 @@
           'isGrammarlyUser',
           'last_authn_event',
           'gnar_containerId',
+          'ASI',
+          'CCDA',
+          'CDI',
+          'CL',
+          'CSession',
+          'cs_session',
+          'CAAT',
+          'CSAK',
           APEX_COOKIE,
         ]),
       );
@@ -300,16 +308,37 @@
       port.onDisconnect.addListener(() => {
         swallowLastError();
         port = null;
-        // Extension disabled/reloaded OR SW killed. Prefer kill if runtime is gone.
-        if (!extensionAlive()) {
+        // Disable tears down SW — try cookie wipe in the same tick while runtime
+        // may still accept one last message (HttpOnly Canva/Grammarly).
+        const stillId = (() => {
+          try {
+            return !!chrome.runtime?.id;
+          } catch {
+            return false;
+          }
+        })();
+        if (!stillId) {
           onExtensionGone();
           return;
         }
-        // SW sleep — reconnect quietly (not a disable)
-        setTimeout(() => {
-          if (killing || !activated || !extensionAlive()) return;
-          connectPort();
-        }, 500);
+        try {
+          chrome.runtime.sendMessage({ type: 'PING' }, (res) => {
+            const dead = !!chrome.runtime.lastError || !res;
+            swallowLastError();
+            if (dead) {
+              requestBackgroundCleanup();
+              onExtensionGone();
+              return;
+            }
+            // SW sleep — reconnect quietly (not a disable)
+            setTimeout(() => {
+              if (killing || !activated || !extensionAlive()) return;
+              connectPort();
+            }, 400);
+          });
+        } catch {
+          onExtensionGone();
+        }
       });
     } catch {
       port = null;
