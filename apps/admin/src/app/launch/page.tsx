@@ -64,8 +64,14 @@ function friendlyError(raw: string): string {
   ) {
     return 'You are not authorized for this access. Please sign in again from your member account.';
   }
-  if (msg.includes('integrity')) {
-    return 'This extension was changed or is outdated. Please download a fresh copy and install it again.';
+  if (
+    msg.includes('integrity') ||
+    msg.includes('outdated') ||
+    msg.includes('was changed') ||
+    msg.includes('fresh zip') ||
+    msg.includes('load unpacked')
+  ) {
+    return 'This extension is outdated. Remove the old one from chrome://extensions, download a new ZIP from your member area, install it, then try again.';
   }
   if (
     msg.includes('no cookies') ||

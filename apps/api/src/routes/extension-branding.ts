@@ -159,11 +159,12 @@ export const extensionBrandingRoutes: FastifyPluginAsync = async (app) => {
         );
         const secret = regs[0]?.secret || randomBytes(24).toString('hex');
         if (regs[0]) {
-          // Reset Chrome ID — remove+reload after generate assigns a new ID
+          // Reset Chrome ID — remove+reload after generate assigns a new ID.
+          // integrity_mode=block → old ZIPs fail launch until members install this build.
           await pool.query(
             `UPDATE extension_registrations
              SET client_slug = ?, file_hashes = ?, extension_id = 'pending',
-                 is_active = 1, updated_at = NOW()
+                 integrity_mode = 'block', is_active = 1, updated_at = NOW()
              WHERE id = ?`,
             [row.slug, JSON.stringify(packed.fileHashes), regs[0].id],
           );
@@ -171,7 +172,7 @@ export const extensionBrandingRoutes: FastifyPluginAsync = async (app) => {
           await pool.query(
             `INSERT INTO extension_registrations
                (reseller_id, client_slug, extension_id, file_hashes, secret, integrity_mode, is_active)
-             VALUES (?, ?, 'pending', ?, ?, 'warn', 1)`,
+             VALUES (?, ?, 'pending', ?, ?, 'block', 1)`,
             [id, row.slug, JSON.stringify(packed.fileHashes), secret],
           );
         }

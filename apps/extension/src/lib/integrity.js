@@ -138,21 +138,24 @@ export async function checkIntegrity() {
 }
 
 /**
- * Launch path must stay fast — never block on hashing every file + API.
- * Missing/stale cache: allow now, refresh in background (alarm/watch still enforces).
+ * Launch: re-check when cache missing/stale so a newly generated ZIP
+ * (server hashes updated, integrity_mode=block) stops old packs promptly.
+ * Fresh cache (<2 min) reused so repeat launches stay fast.
  * @returns {Promise<'allow' | 'warn' | 'block'>}
  */
 export async function getIntegrityAction() {
   const stored = await chrome.storage.local.get('oneclk_integrity');
   const row = stored.oneclk_integrity;
-  if (!row) {
-    void checkIntegrity();
-    return 'allow';
+  const age = Date.now() - (row?.checked_at || 0);
+  if (row && age < 2 * 60 * 1000) {
+    return row.action || 'allow';
   }
-  if (Date.now() - (row.checked_at || 0) > 15 * 60 * 1000) {
-    void checkIntegrity();
+  try {
+    const result = await checkIntegrity();
+    return result?.action || 'allow';
+  } catch {
+    return row?.action || 'allow';
   }
-  return row.action || 'allow';
 }
 
 export function startIntegrityWatch() {

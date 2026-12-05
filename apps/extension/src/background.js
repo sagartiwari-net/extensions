@@ -308,7 +308,9 @@ async function processLaunch(token, askedClient) {
     ? 'allow'
     : await getIntegrityAction();
   if (integrityAction === 'block') {
-    throw new Error('Integrity check failed — launch blocked. Re-register hashes in admin.');
+    throw new Error(
+      'This extension is outdated or was changed. Remove it from chrome://extensions, download a fresh ZIP from your member area, Load unpacked, then try again.',
+    );
   }
 
   // Slug checked before consume — wrong pack never burns the token
