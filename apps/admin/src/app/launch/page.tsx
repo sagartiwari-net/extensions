@@ -272,8 +272,8 @@ function LaunchInner() {
         setErrorText(
           friendlyError(
             hasIndicator
-              ? 'Extension is installed but did not respond. Open chrome://extensions, click Reload on ToolsMandi, then try again.'
-              : 'Extension not detected. Download the toolsmandi ZIP again, unzip it, Load unpacked in Chrome, enable it, then try once more.',
+              ? 'Extension is installed but did not respond. Open chrome://extensions, click Reload on your access extension, then try again.'
+              : 'Extension not detected. Please download the extension again from your member area, install it, enable it, then try once more.',
           ),
         );
       }, 8000);

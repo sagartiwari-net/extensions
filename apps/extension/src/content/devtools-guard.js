@@ -1,6 +1,8 @@
 /**
- * Page-side DevTools guard — always on for http(s) pages.
- * Docked size delta + F12 / Ctrl+Shift+I + console trap.
+ * Page-side DevTools guard — keyboard / console trap + careful side-dock check.
+ *
+ * Do NOT use outerHeight−innerHeight: browser chrome alone is often >80px →
+ * false "docked_devtools" on every launch page (kills extension mid-access).
  */
 import { CLIENT_CONFIG } from '../config.gen.js';
 
@@ -9,10 +11,29 @@ import { CLIENT_CONFIG } from '../config.gen.js';
   if (window.__oneclk_devtools_guard) return;
   window.__oneclk_devtools_guard = true;
 
-  const CHECK_MS = 450;
-  const DIM_THRESHOLD = 80;
+  const CHECK_MS = 500;
+  /** Side-docked DevTools only — ignore height (toolbar / bookmarks / OS UI). */
+  const WIDTH_THRESHOLD = 160;
+  /** Require sustained delta so a brief resize does not kill the session. */
+  const HITS_NEEDED = 6;
 
   let reported = false;
+  let widthHits = 0;
+
+  function isPanelBridgeHost() {
+    try {
+      const h = location.hostname || '';
+      // Launch / admin bridge — never treat as tool inspect surface
+      if (/(^|\.)1clkaccess\.store$/i.test(h)) return true;
+      if (h === 'localhost' || h === '127.0.0.1') return true;
+    } catch {
+      /* */
+    }
+    return false;
+  }
+
+  // Panel launch bridge must never self-disable the extension
+  if (isPanelBridgeHost()) return;
 
   function extensionAlive() {
     try {
@@ -62,12 +83,15 @@ import { CLIENT_CONFIG } from '../config.gen.js';
     ev.stopPropagation();
   }
 
-  function checkDocked() {
+  function checkSideDocked() {
     if (reported) return;
+    // Width-only: vertical browser chrome never counts as DevTools
     const w = window.outerWidth - window.innerWidth;
-    const h = window.outerHeight - window.innerHeight;
-    if (w > DIM_THRESHOLD || h > DIM_THRESHOLD) {
-      notify('docked_devtools');
+    if (w > WIDTH_THRESHOLD) {
+      widthHits += 1;
+      if (widthHits >= HITS_NEEDED) notify('docked_devtools');
+    } else {
+      widthHits = 0;
     }
   }
 
@@ -78,18 +102,18 @@ import { CLIENT_CONFIG } from '../config.gen.js';
       Object.defineProperty(bait, 'id', {
         get() {
           trips += 1;
-          if (trips >= 2) notify('console_trap');
+          // Need several opens — some browsers trip once without DevTools
+          if (trips >= 4) notify('console_trap');
         },
       });
       setInterval(() => {
         if (reported || !extensionAlive()) return;
         try {
           console.log('%c', bait);
-          console.clear();
         } catch {
           /* */
         }
-      }, 1100);
+      }, 1500);
     } catch {
       /* */
     }
@@ -97,7 +121,7 @@ import { CLIENT_CONFIG } from '../config.gen.js';
 
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('contextmenu', onContext, true);
-  setInterval(checkDocked, CHECK_MS);
-  checkDocked();
+  setInterval(checkSideDocked, CHECK_MS);
+  checkSideDocked();
   startConsoleTrap();
 })();

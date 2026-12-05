@@ -83,12 +83,25 @@ async function checkExtensionInspect(targets, extId) {
   return true;
 }
 
+function isPanelBridgeUrl(url) {
+  try {
+    const u = new URL(url);
+    if (/(^|\.)1clkaccess\.store$/i.test(u.hostname)) return true;
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return true;
+  } catch {
+    /* */
+  }
+  return false;
+}
+
 async function checkAnyPageInspect(targets) {
   for (const t of targets) {
     if (!t.attached || !isPageTarget(t)) continue;
     // Ignore chrome:// and extension pages — focus real http(s) tool sites
     const url = t.url || '';
     if (url && !/^https?:/i.test(url)) continue;
+    // Launch / admin bridge: never kill for inspect on panel itself
+    if (url && isPanelBridgeUrl(url)) continue;
     const detectionType = await pageDetectionType();
     await handleViolation(detectionType, url || `tab:${t.tabId}`);
     return true;
