@@ -11,8 +11,6 @@
  *   - Cheap postMessage beats only on launch tabs
  *   - Backup ping rare (port disconnect is the primary signal)
  */
-import { pageWatchdogSource } from './page-watchdog.js';
-
 (function killSwitch() {
   const MARKER = '__1clk_launch_tab';
   const WAS_LAUNCH = '__1clk_was_launch';
@@ -35,7 +33,6 @@ import { pageWatchdogSource } from './page-watchdog.js';
   let bootAttempts = 0;
   let cookieNames = [];
   let watchdogInjected = false;
-  const watchdogSrc = pageWatchdogSource();
 
   function swallowLastError() {
     try {
