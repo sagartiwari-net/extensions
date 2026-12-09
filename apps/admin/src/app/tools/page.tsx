@@ -549,37 +549,35 @@ export default function ToolsPage() {
               <option value="disabled">disabled</option>
             </select>
           </div>
-          {isMaster ? (
-            <div className="flex flex-col gap-2">
-              <Label>Pool / group (master only)</Label>
-              <select
-                className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm"
-                value={form.pool_id}
-                onChange={(e) => setForm({ ...form, pool_id: e.target.value })}
-                disabled={mode === 'create'}
-              >
-                <option value="">None — standalone cookie</option>
-                {pools.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    #{p.id} · {p.name} ({p.member_count})
-                  </option>
-                ))}
-              </select>
-              {mode === 'create' ? (
-                <p className="text-xs text-muted-foreground">
-                  Save first, then Edit — or{' '}
-                  <Link className="underline" href="/pools">
-                    Tool groups
-                  </Link>
-                  .
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Shared cookie across linked tools.
-                </p>
-              )}
-            </div>
-          ) : null}
+          <div className="flex flex-col gap-2">
+            <Label>Pool / group</Label>
+            <select
+              className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm"
+              value={form.pool_id}
+              onChange={(e) => setForm({ ...form, pool_id: e.target.value })}
+              disabled={mode === 'create'}
+            >
+              <option value="">None — standalone cookie</option>
+              {pools.map((p) => (
+                <option key={p.id} value={p.id}>
+                  #{p.id} · {p.name} ({p.member_count})
+                </option>
+              ))}
+            </select>
+            {mode === 'create' ? (
+              <p className="text-xs text-muted-foreground">
+                Save first, then Edit — or{' '}
+                <Link className="underline" href="/pools">
+                  Tool groups
+                </Link>
+                .
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Shared cookie across linked tools.
+              </p>
+            )}
+          </div>
         </div>
         <div className="flex flex-col gap-2">
           <Label>Web URL</Label>

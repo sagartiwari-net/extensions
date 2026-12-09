@@ -39,7 +39,7 @@ const nav = [
     items: [
       { href: '/dashboard', label: 'Overview', icon: LayoutDashboardIcon, roles: ['master', 'reseller'] },
       { href: '/tools', label: 'Tools', icon: WrenchIcon, roles: ['master', 'reseller'] },
-      { href: '/pools', label: 'Tool groups', icon: CookieIcon, roles: ['master'] },
+      { href: '/pools', label: 'Tool groups', icon: CookieIcon, roles: ['master', 'reseller'] },
       { href: '/access', label: 'Access', icon: PlayIcon, roles: ['master', 'reseller'] },
       {
         href: '/access-buttons',

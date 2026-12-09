@@ -9,7 +9,7 @@ import {
 } from '../lib/vault-normalize.js';
 import { z } from 'zod';
 import { pool } from '../db.js';
-import { sendErr, requireMaster, scopedResellerId } from '../authz.js';
+import { sendErr, scopedResellerId } from '../authz.js';
 import { requireUser } from '../session.js';
 
 type PoolRow = RowDataPacket & {
@@ -79,22 +79,26 @@ async function assertTool(user: ReturnType<typeof requireUser>, toolId: number) 
 }
 
 export const poolRoutes: FastifyPluginAsync = async (app) => {
-  // Tool groups / cookie pools — master admin only
+  // Tool groups / cookie pools — master sees all; reseller sees & links only own tools/pools
   app.addHook('preHandler', async (req) => {
-    requireMaster(req);
+    requireUser(req);
   });
 
   app.get('/api/cookie-pools', async (req, reply) => {
     try {
-      requireUser(req);
+      const user = requireUser(req);
+      const isMaster = user.role === 'master';
+      const where = isMaster ? '' : 'WHERE p.created_by_reseller_id = ?';
+      const params = isMaster ? [] : [user.reseller_id];
       const sql = `
         SELECT p.id, p.name, p.created_by_reseller_id, p.updated_at, p.updated_by_tool_id,
                (SELECT COUNT(*) FROM cookie_sync_members m WHERE m.pool_id = p.id) AS member_count,
                (p.cookie_payload IS NOT NULL AND p.cookie_payload <> '') AS has_cookie
         FROM cookie_sync_pools p
+        ${where}
         ORDER BY p.id DESC LIMIT 200
       `;
-      const [rows] = await pool.query<PoolRow[]>(sql);
+      const [rows] = await pool.query<PoolRow[]>(sql, params);
       return { success: true, items: rows };
     } catch (err) {
       return sendErr(reply, err);
@@ -103,7 +107,7 @@ export const poolRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/api/cookie-pools/:id', async (req, reply) => {
     try {
-      requireUser(req);
+      const user = requireUser(req);
       const id = Number((req.params as { id: string }).id);
       const [pools] = await pool.query<PoolRow[]>(
         `SELECT p.id, p.name, p.created_by_reseller_id, p.updated_at, p.updated_by_tool_id,
@@ -114,15 +118,20 @@ export const poolRoutes: FastifyPluginAsync = async (app) => {
       );
       const p = pools[0];
       if (!p) return reply.code(404).send({ success: false, message: 'Pool not found' });
+      if (user.role !== 'master' && p.created_by_reseller_id !== user.reseller_id) {
+        return reply.code(403).send({ success: false, message: 'Forbidden' });
+      }
 
+      const memberWhere = user.role === 'master' ? 'WHERE m.pool_id = ?' : 'WHERE m.pool_id = ? AND t.reseller_id = ?';
+      const memberParams = user.role === 'master' ? [id] : [id, user.reseller_id];
       const [members] = await pool.query<RowDataPacket[]>(
         `SELECT t.id AS tool_id, t.name, t.tool_key, t.reseller_id, r.slug AS reseller_slug
          FROM cookie_sync_members m
          JOIN tools t ON t.id = m.tool_id
          JOIN resellers r ON r.id = t.reseller_id
-         WHERE m.pool_id = ?
+         ${memberWhere}
          ORDER BY t.id`,
-        [id],
+        memberParams,
       );
 
       return { success: true, item: p, members };
@@ -220,34 +229,18 @@ export const poolRoutes: FastifyPluginAsync = async (app) => {
       if (!ids.length) return reply.code(400).send({ success: false, message: 'tool_id or tool_ids required' });
 
       const [pools] = await pool.query<RowDataPacket[]>(
-        'SELECT id, cookie_payload, cookie_password FROM cookie_sync_pools WHERE id = ? LIMIT 1',
+        'SELECT id, created_by_reseller_id, cookie_payload, cookie_password FROM cookie_sync_pools WHERE id = ? LIMIT 1',
         [poolId],
       );
       const p = pools[0];
       if (!p) return reply.code(404).send({ success: false, message: 'Pool not found' });
 
-      // Cross-reseller join: master only; same-reseller: ok
-      if (user.role !== 'master') {
-        const [creator] = await pool.query<RowDataPacket[]>(
-          'SELECT created_by_reseller_id FROM cookie_sync_pools WHERE id = ?',
-          [poolId],
-        );
-        const createdBy = creator[0]?.created_by_reseller_id;
-        if (createdBy != null && createdBy !== user.reseller_id) {
-          // allow if already a member reseller — else master must link cross-tenant
-          const [existing] = await pool.query<RowDataPacket[]>(
-            `SELECT 1 FROM cookie_sync_members m
-             JOIN tools t ON t.id = m.tool_id
-             WHERE m.pool_id = ? AND t.reseller_id = ? LIMIT 1`,
-            [poolId, user.reseller_id],
-          );
-          if (!existing[0] && createdBy !== user.reseller_id) {
-            return reply.code(403).send({
-              success: false,
-              message: 'Cross-reseller pool link requires master',
-            });
-          }
-        }
+      // Cross-reseller / master-pool join: master only; reseller can only link into own pools
+      if (user.role !== 'master' && p.created_by_reseller_id !== user.reseller_id) {
+        return reply.code(403).send({
+          success: false,
+          message: 'Forbidden — you can only link tools into your own pools',
+        });
       }
 
       // If pool empty, seed from first linked tool that has a cookie
@@ -300,11 +293,14 @@ export const poolRoutes: FastifyPluginAsync = async (app) => {
       const tool = await assertTool(user, toolId);
 
       const [pools] = await pool.query<RowDataPacket[]>(
-        'SELECT cookie_payload, cookie_password FROM cookie_sync_pools WHERE id = ? LIMIT 1',
+        'SELECT created_by_reseller_id, cookie_payload, cookie_password FROM cookie_sync_pools WHERE id = ? LIMIT 1',
         [poolId],
       );
       const p = pools[0];
       if (!p) return reply.code(404).send({ success: false, message: 'Pool not found' });
+      if (user.role !== 'master' && p.created_by_reseller_id !== user.reseller_id) {
+        return reply.code(403).send({ success: false, message: 'Forbidden' });
+      }
 
       // Snapshot last pool cookie onto tool, then unlink
       if (p.cookie_payload) {
@@ -343,17 +339,22 @@ export const poolRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(400).send({ success: false, message: 'cookie_plain required' });
       }
 
+      const [poolRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id, created_by_reseller_id FROM cookie_sync_pools WHERE id = ? LIMIT 1',
+        [poolId],
+      );
+      const poolMeta = poolRows[0];
+      if (!poolMeta) return reply.code(404).send({ success: false, message: 'Pool not found' });
+      if (user.role !== 'master' && poolMeta.created_by_reseller_id !== user.reseller_id) {
+        return reply.code(403).send({ success: false, message: 'Forbidden' });
+      }
+
       const [members] = await pool.query<RowDataPacket[]>(
         `SELECT t.id, t.reseller_id FROM cookie_sync_members m
          JOIN tools t ON t.id = m.tool_id WHERE m.pool_id = ?`,
         [poolId],
       );
       if (!members.length) return reply.code(404).send({ success: false, message: 'Pool has no members' });
-
-      if (user.role !== 'master') {
-        const allowed = members.some((m) => m.reseller_id === user.reseller_id);
-        if (!allowed) return reply.code(403).send({ success: false, message: 'Forbidden' });
-      }
 
       const password =
         body.cookie_password ||
