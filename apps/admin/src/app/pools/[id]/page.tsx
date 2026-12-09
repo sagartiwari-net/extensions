@@ -67,12 +67,8 @@ export default function PoolDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (user && user.role !== 'master') {
-      router.replace('/dashboard');
-      return;
-    }
     if (user) load();
-  }, [user, load, router]);
+  }, [user, load]);
 
   async function linkTools(e: FormEvent) {
     e.preventDefault();
