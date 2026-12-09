@@ -120,19 +120,13 @@ export default function ToolsPage() {
 
   const loadResellers = useCallback(() => {
     if (!user) return;
-    const tasks: Promise<unknown>[] = [api<{ items: Reseller[] }>('/api/resellers')];
-    if (user.role === 'master') {
-      tasks.push(api<{ items: PoolOpt[] }>('/api/cookie-pools'));
-    }
-    Promise.all(tasks)
-      .then((results) => {
-        const r = results[0] as { items: Reseller[] };
+    Promise.all([
+      api<{ items: Reseller[] }>('/api/resellers'),
+      api<{ items: PoolOpt[] }>('/api/cookie-pools'),
+    ])
+      .then(([r, p]) => {
         setResellers(r.items);
-        if (user.role === 'master' && results[1]) {
-          setPools((results[1] as { items: PoolOpt[] }).items);
-        } else {
-          setPools([]);
-        }
+        setPools(p.items || []);
         const preferred =
           r.items.find((x) => x.slug === 'toolsmandi') || r.items[0];
         setForm((f) => ({
@@ -211,7 +205,6 @@ export default function ToolsPage() {
   const keyPrefix = formReseller?.key_prefix || '';
 
   async function syncToolPool(toolId: number, prevPoolId: number | null, nextPoolId: string) {
-    if (user?.role !== 'master') return;
     const next = nextPoolId ? Number(nextPoolId) : null;
     const prev = prevPoolId || null;
     if (next === prev) return;
@@ -232,7 +225,7 @@ export default function ToolsPage() {
     setError('');
     setMessage('');
     try {
-      await api('/api/tools', {
+      const created = await api<{ item?: { id: number } }>('/api/tools', {
         method: 'POST',
         body: JSON.stringify({
           reseller_id: Number(form.reseller_id),
@@ -244,8 +237,12 @@ export default function ToolsPage() {
           cookie_plain: form.cookie_plain?.trim() || undefined,
         }),
       });
+      if (created?.item?.id && form.pool_id) {
+        await syncToolPool(created.item.id, null, form.pool_id);
+      }
       setShowCreate(false);
-      setMessage('Tool created');
+      setMessage(form.pool_id ? 'Tool created & linked to group' : 'Tool created');
+      loadResellers();
       loadTools();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Create failed');
@@ -555,7 +552,6 @@ export default function ToolsPage() {
               className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm"
               value={form.pool_id}
               onChange={(e) => setForm({ ...form, pool_id: e.target.value })}
-              disabled={mode === 'create'}
             >
               <option value="">None — standalone cookie</option>
               {pools.map((p) => (
@@ -564,19 +560,13 @@ export default function ToolsPage() {
                 </option>
               ))}
             </select>
-            {mode === 'create' ? (
-              <p className="text-xs text-muted-foreground">
-                Save first, then Edit — or{' '}
-                <Link className="underline" href="/pools">
-                  Tool groups
-                </Link>
-                .
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Shared cookie across linked tools.
-              </p>
-            )}
+            <p className="text-xs text-muted-foreground">
+              Shared cookie across linked tools. Manage in{' '}
+              <Link className="underline" href="/pools">
+                Tool groups
+              </Link>
+              .
+            </p>
           </div>
         </div>
         <div className="flex flex-col gap-2">
