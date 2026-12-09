@@ -42,6 +42,7 @@ export default function PoolsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editPool, setEditPool] = useState<Pool | null>(null);
   const [editName, setEditName] = useState('');
+  const [editCookie, setEditCookie] = useState('');
 
   const load = useCallback(() => {
     Promise.all([
@@ -68,6 +69,7 @@ export default function PoolsPage() {
   function openEdit(pool: Pool) {
     setEditPool(pool);
     setEditName(pool.name);
+    setEditCookie('');
     setError('');
   }
 
@@ -106,14 +108,23 @@ export default function PoolsPage() {
     setBusy(true);
     setError('');
     try {
-      await api(`/api/cookie-pools/${editPool.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name: editName.trim() }),
-      });
+      if (editName.trim() !== editPool.name) {
+        await api(`/api/cookie-pools/${editPool.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: editName.trim() }),
+        });
+      }
+      if (editCookie.trim()) {
+        await api(`/api/cookie-pools/${editPool.id}/cookie`, {
+          method: 'PUT',
+          body: JSON.stringify({ cookie_plain: editCookie.trim() }),
+        });
+      }
       setEditPool(null);
+      setEditCookie('');
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Rename failed');
+      setError(err instanceof Error ? err.message : 'Update failed');
     } finally {
       setBusy(false);
     }
@@ -347,7 +358,7 @@ export default function PoolsPage() {
           if (!open) setEditPool(null);
         }}
         title={editPool ? `Edit · ${editPool.name}` : 'Edit group'}
-        description="Rename this tool group. Members and cookie stay the same."
+        description="Rename this group or paste new cookie JSON to sync all linked tools."
       >
         <form className="flex flex-col gap-4" onSubmit={onSaveEdit}>
           <div className="flex flex-col gap-2">
@@ -358,6 +369,19 @@ export default function PoolsPage() {
               required
               autoFocus
             />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label>Shared cookie vault (optional — paste to update all linked tools)</Label>
+            <textarea
+              className="min-h-32 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              value={editCookie}
+              onChange={(e) => setEditCookie(e.target.value)}
+              placeholder="Leave empty to keep existing cookie. Paste Cookie-Editor JSON to sync all tools in this group."
+            />
+            <p className="text-xs text-muted-foreground">
+              {editPool?.has_cookie ? 'Current shared cookie: Active.' : 'Current shared cookie: Empty.'}{' '}
+              {editPool ? `Linked tools: ${editPool.member_count}.` : ''}
+            </p>
           </div>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
           <div className="flex flex-wrap gap-2">
