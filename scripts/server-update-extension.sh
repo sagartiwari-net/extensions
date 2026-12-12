@@ -48,5 +48,9 @@ pm2 restart oneclk-api oneclk-admin || {
 sleep 2
 curl -sS http://127.0.0.1:4000/health || true
 echo
+# Re-apply reverse proxy after aaPanel updates (no DB touch)
+if [ -f scripts/server-repair-panel-proxy.sh ]; then
+  bash scripts/server-repair-panel-proxy.sh || true
+fi
 echo "OK — now regenerate ToolsMandi ZIP in panel: My extension → Save & download ZIP"
 echo "Or: POST /api/resellers/<id>/generate-extension (logged-in admin)"
